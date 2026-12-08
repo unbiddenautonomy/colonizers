@@ -1,11 +1,12 @@
 /* Colonizers service worker: keeps the app working offline and shows "your turn" pushes. */
-const CACHE = 'colonizers-v3';
+const CACHE = 'colonizers-v4';
 const SHELL = [
   '/',
   '/manifest.webmanifest',
   '/icon.svg',
   '/icon-192.png',
   '/favicon.svg',
+  '/favicon-48.png',
   '/logo.svg',
 ];
 
