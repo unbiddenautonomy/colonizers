@@ -1,5 +1,7 @@
 /* Colonizers service worker: keeps the app working offline and shows "your turn" pushes. */
-const CACHE = 'colonizers-v4';
+// Bump this to throw away every saved file on every device. v5 clears copies
+// that v4 could have saved wrong (see goodCopy below).
+const CACHE = 'colonizers-v5';
 const SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -29,13 +31,39 @@ async function builtFiles() {
   return [...files];
 }
 
+/**
+ * Whether a response is the real file and safe to keep. A missing file under
+ * /assets/ does not 404: the host answers with the app's page (200, text/html)
+ * so links like /r/CODE work. Saving that page under an image's name left a
+ * broken picture for good, so only a page may be saved as a page.
+ */
+function goodCopy(path, res) {
+  if (!res || !res.ok) return false;
+  const html = (res.headers.get('content-type') || '').includes('text/html');
+  return html === (path === '/');
+}
+
+/** Saves the files one by one, skipping any the host did not really send. */
+async function saveAll(cache, paths) {
+  await Promise.all(
+    paths.map(async (path) => {
+      try {
+        const res = await fetch(path, { cache: 'reload' });
+        if (goodCopy(path, res)) await cache.put(path, res);
+      } catch {
+        // Offline: the fetch handler saves it when it is next used.
+      }
+    }),
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      await cache.addAll(SHELL);
+      await saveAll(cache, SHELL);
       try {
-        await cache.addAll(await builtFiles());
+        await saveAll(cache, await builtFiles());
       } catch {
         // Offline while installing, or an older build: the fetch handler
         // saves each file as it is used instead.
@@ -69,21 +97,26 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/', copy));
+          if (goodCopy('/', res)) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('/', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/').then((r) => r || Response.error())),
     );
     return;
   }
-  // Built files have a hash in their name, so a saved copy is always right.
+  // Built files have a hash in their name, so a good saved copy is always right.
   event.respondWith(
     caches.match(req).then(
       (hit) =>
-        hit ||
+        (goodCopy(url.pathname, hit) && hit) ||
         fetch(req).then((res) => {
-          if (res.ok && (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname))) {
+          if (
+            goodCopy(url.pathname, res) &&
+            (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname))
+          ) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(req, copy));
           }
